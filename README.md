@@ -1,4 +1,5 @@
 # BYD Control
+<a href="https://www.buymeacoffee.com/diamondlim88" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-violet.png" alt="Support My Work" style="height: 60px !important;width: 217px !important;" ></a>
 
 A single Android app for the **BYD Sealion 7 (DiLink 5)** head unit. It replaces the old
 *MirrorAuto* app and absorbs *MicFix*.
