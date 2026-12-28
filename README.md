@@ -90,3 +90,4 @@ Needs Android SDK build-tools (aapt2, d8, zipalign, apksigner), `full.jar` (BYD 
 included) and `BydAutoService.apk` (pull from the head unit:
 `/system/app/BydAutoService/BydAutoService.apk`; its dex becomes `classes2.dex` — not included).
 The keystore path/key password are at the top of `build.sh`; swap in your own keystore.
+https://buymeacoffee.com/diamondlim88
