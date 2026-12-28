@@ -1480,6 +1480,17 @@ public final class MirrorApi {
     }
 
     /** Charging power in kW from the charging device (negative = unavailable). */
+    public static String audioProbe(Context ctx) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            for (android.media.AudioDeviceInfo d : am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
+                sb.append("OUT id=").append(d.getId()).append(" t=").append(d.getType()).append(" ").append(d.getProductName()).append("; ");
+            }
+        } catch (Throwable t) { sb.append("amErr=").append(t).append("; "); }
+        return sb.toString();
+    }
+
     public static double chargingPower(Context ctx) {
         try {
             Object cdev = Class.forName("android.hardware.bydauto.charging.BYDAutoChargingDevice")

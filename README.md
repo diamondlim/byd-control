@@ -25,7 +25,7 @@ warning, charge-current limit).
 3. Open **BYD Control**. Grant nothing extra — all BYD permissions are declared in the manifest
    and granted at install time (`-g`).
 
-The APK is at the repo root (`BYDControl.apk`).
+The APK is at the repo root (`BYDControl.apk`); the phone app is `CarRemote.apk`.
 
 ## Tabs
 
@@ -83,12 +83,56 @@ The app listens on port **8088**, token `hermes123` (`?token=hermes123`):
 - **MIC FIX** force-stops and restarts `com.byd.sing` over USB adb to bring back the USB mic.
 - Full screen, custom icon, background image.
 
+
+## Link tab — remote access without Tailscale
+
+No account, no server: the app runs **cloudflared** (Cloudflare Quick Tunnel) itself.
+
+- `cloudflared` (arm64) + **PRoot** + `libtalloc`/`libandroid-shmem` + a `resolv.conf` (`nameserver 1.1.1.1`)
+  + an Android CA bundle are bundled as assets and extracted on first use. PRoot bind-mounts the resolv.conf
+  over `/etc/resolv.conf` (Android has none and apps can't bind port 53) and `SSL_CERT_FILE` points at the CA
+  bundle, so the Go binary resolves and verifies TLS.
+- The **pairing code** (10 hex chars) is generated once and kept in prefs — it survives app restarts. The QR
+  encodes `bydctl://pair?code=<code>`.
+- Each tunnel start yields a new `https://<random>.trycloudflare.com` URL; the app publishes
+  `{url, token}` to `https://ntfy.sh/<code>` and re-posts every 2 min. The phone looks the code up and follows
+  the URL, so the QR/code never changes. Reinstall → new code → re-link once.
+- Read the current URL from any browser: `https://ntfy.sh/<code>`.
+
+## CarRemote — phone app (`CarRemote.apk`)
+
+- SoC hero card, status rows (charging kW, ETA, charge limit, AC current, HV), Stop/Start, AC current 6A…MAX,
+  charge-limit **slider** (40–100 %), guard.
+- ⚙ holds host/port/token, **Link code + Link**, **Scan** (camera → QR → code), accent colour (6 dots).
+- Plain LAN: set host to the head unit IP (port 8088). Remote: Link/Scan — host becomes the tunnel host and
+  the app uses https. On a link error it re-resolves the code from ntfy automatically.
+- Source: `carremote/` (build with `carremote/build.sh`, needs `zxing.jar` in the repo root).
+
+## Mic → speakers (Main tab)
+
+- `Mic to speakers` loop (48 kHz mono, low-latency AudioTrack) with **5-band peaking EQ** (80/250/1k/4k/10k Hz
+  ±12 dB), master gain 0–300 %, **echo** slider, **noise gate** with threshold slider (−70…−30 dB),
+  **auto feedback notch** (Goertzel 400 Hz–6 kHz → −15 dB notch, auto release), live level meter (dBFS),
+  and a **speaker picker** (Audiotrack `setPreferredDevice` across the 16 `TYPE_BUS` BYD outputs).
+- Not available on this head unit: hardware `NoiseSuppressor`/`AcousticEchoCanceler` (avail=false),
+  `VOICE_COMMUNICATION` source (silent). Software AEC (NLMS) was tried and removed.
+- Phone-call-grade echo cancellation is inside BYD's voice stack and not reachable from apps.
+
+## Other
+
+- Charge limit slider, charging ETA (≈82.56 kWh pack) on the status list and Remote tab, Power in kW from
+  `getChargingPower` (scale normalised), HV pack V from the motor-MCU push (~563–577 V).
+- Theme: accent, separate tab/panel/card opacity, **Pick photo / Reset** for the background image (stored in
+  app files as `bg_photo.jpg`).
+- Seat vent: driver (pos 1) and passenger (pos 2). AC page with seat vent rows.
+
 ## Build
 
     bash build.sh
 
 Needs Android SDK build-tools (aapt2, d8, zipalign, apksigner), `full.jar` (BYD SDK stubs,
-included) and `BydAutoService.apk` (pull from the head unit:
+included), `zxing.jar` (included), `app/assets/` (cloudflared arm64, proot.bin, loader.bin,
+libtalloc.so.2, libandroid-shmem.so, resolv.conf, cacerts.pem — not all committed) and `BydAutoService.apk` (pull from the head unit:
 `/system/app/BydAutoService/BydAutoService.apk`; its dex becomes `classes2.dex` — not included).
 The keystore path/key password are at the top of `build.sh`; swap in your own keystore.
 https://buymeacoffee.com/diamondlim88

@@ -159,6 +159,19 @@ public class HttpApi {
       o.put("chargeLimit", sp.getInt("cg_thr", 60));
       o.put("chargeLimitOn", sp.getBoolean("cg_on", true));
       o.put("acLimitLabel", acLabel(o.optInt("acLimit", -1)));
+      int socv = o.optInt("soc", -1);
+      double pwv = o.optDouble("power", -1);
+      int limv = o.optBoolean("chargeLimitOn", true) ? o.optInt("chargeLimit", 60) : 100;
+      if (o.optBoolean("charging", false) && socv >= 0 && pwv > 0.2) {
+        if (socv >= limv) {
+          o.put("eta", "at limit " + limv + "%");
+        } else {
+          double hrs = (limv - socv) * 82.56 / 100.0 / pwv;
+          o.put("eta", String.format(java.util.Locale.US, "%dh %02dm to %d%%", (int) hrs, Math.round((hrs % 1) * 60), limv));
+        }
+      } else {
+        o.put("eta", "--");
+      }
       o.put("ts", System.currentTimeMillis());
     } catch (Throwable ignored) { }
     addHv(ctx, o);

@@ -20,8 +20,10 @@ public class MainActivity extends Activity {
     private LinearLayout rulesBox;
     private Button chargeLimitBtn;
     private TextView remoteOut;
-    private TextView chipGear, chipAc, chipSoc, chipAuto, chipMirror, chipDrl, chipSpeed, chipHv, chipWin, chipChg, chipPow;
+    private TextView chipGear, chipAc, chipSoc, chipAuto, chipMirror, chipDrl, chipSpeed, chipHv, chipWin, chipChg, chipPow, chipEta;
     private volatile String winLine = "";
+    private TextView micLvl, remoteEta, tunnelUrl, tunnelCode;
+    private android.widget.ImageView tunnelImg;
     private double lastPowLog = -999;
 
     @Override
@@ -35,12 +37,29 @@ public class MainActivity extends Activity {
         // just a cached activity, and the car's power manager kills it when the task is removed.
         // Automation runs inside the vendor app now; this screen only publishes the switches.
         applyThemePrefs();
+        MicLoop.logger = s -> MirrorApi.file(MainActivity.this, "MICLOOP " + s);
+        MicLoop.setNs(getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("mic_ns", false));
+        MicLoop.setGate(getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("mic_gate", false));
+        MicLoop.setGateThrDb(getSharedPreferences("mirror", MODE_PRIVATE).getInt("mic_gate_db", -45));
+        MicLoop.setAfc(getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("mic_afc", true));
+        applyMicEq();
+        if (getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("mic_loop", false)) MicLoop.start();
+        if (getIntent() != null && getIntent().getBooleanExtra("cf", false)) {
+            getSharedPreferences("mirror", MODE_PRIVATE).edit().putBoolean("link_cf", true).apply();
+        }
+        if (getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("link_cf", false)) Tunnel.start(this);
         pushAll();
 
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
         int bgId = getResources().getIdentifier("bg", "drawable", getPackageName());
-        if (bgId != 0) outer.setBackground(getResources().getDrawable(bgId));
+        java.io.File bgf = new java.io.File(getFilesDir(), "bg_photo.jpg");
+        if (getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("bg_custom", false) && bgf.exists()) {
+            android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(bgf.getAbsolutePath());
+            android.graphics.drawable.BitmapDrawable bd = new android.graphics.drawable.BitmapDrawable(getResources(), bmp);
+            bd.setGravity(android.view.Gravity.FILL);
+            outer.setBackground(bd);
+        } else if (bgId != 0) outer.setBackground(getResources().getDrawable(bgId));
         else outer.setBackgroundColor(C_BG);
         outer.setPadding(dp(20), dp(16), dp(20), dp(8));
 
@@ -70,15 +89,16 @@ public class MainActivity extends Activity {
         chipWin = chip("Windows");
         chipChg = chip("Charge limit");
         chipPow = chip("Power");
+        chipEta = chip("Charging ETA");
         chips.addView(chipAuto); chips.addView(chipGear); chips.addView(chipAc);
         chips.addView(chipMirror); chips.addView(chipDrl); chips.addView(chipSpeed);
         chips.addView(chipHv); chips.addView(chipWin); chips.addView(chipChg);
-        chips.addView(chipPow); chips.addView(chipSoc);
+        chips.addView(chipPow); chips.addView(chipEta); chips.addView(chipSoc);
         chips.addView(out);
         chips.setPadding(0, dp(4), 0, 0);
 
-        final ScrollView[] pages = new ScrollView[] {pageAC(), pageMain(), pageRules(), pageAuto(), pageRemote(), pageByD(), pageApps(), pageTheme()};
-        final String[] tabNames = {"AC", "Main", "Rules", "Auto", "Remote", "BYD", "Apps", "Theme"};
+        final ScrollView[] pages = new ScrollView[] {pageAC(), pageMain(), pageRules(), pageAuto(), pageRemote(), pageByD(), pageApps(), pageLink(), pageTheme()};
+        final String[] tabNames = {"AC", "Main", "Rules", "Auto", "Remote", "BYD", "Apps", "Link", "Theme"};
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.VERTICAL);
         final android.widget.FrameLayout box = new android.widget.FrameLayout(this);
@@ -243,6 +263,11 @@ public class MainActivity extends Activity {
         p.addView(ms, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         header(p, "Charging");
+        remoteEta = new TextView(this);
+        remoteEta.setText("Charging ETA --");
+        remoteEta.setTextColor(C_TEXT);
+        remoteEta.setTextSize(12);
+        p.addView(remoteEta);
         chargeLimitBtn = button(chargeLimitLabel(), this::chargeLimitDialog);
         final android.widget.Switch cgSw = goldSwitch(
                 getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("cg_on", true));
@@ -253,6 +278,212 @@ public class MainActivity extends Activity {
         cgRow.addView(cgSw);
         cgRow.setOnClickListener(v -> cgSw.toggle());
         p.addView(cgRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout ml = cardRow("Mic to speakers");
+        final android.widget.Switch mlSw = goldSwitch(
+                getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("mic_loop", false));
+        mlSw.setOnCheckedChangeListener((b, checked) -> {
+            getSharedPreferences("mirror", MODE_PRIVATE).edit().putBoolean("mic_loop", checked).apply();
+            if (checked) MicLoop.start(); else MicLoop.stop();
+        });
+        ml.addView(mlSw);
+        ml.setOnClickListener(v -> mlSw.toggle());
+        p.addView(ml, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout nsl = cardRow("Noise suppression");
+        final android.widget.Switch nsSw = goldSwitch(
+                getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("mic_ns", false));
+        nsSw.setOnCheckedChangeListener((b, checked) -> {
+            getSharedPreferences("mirror", MODE_PRIVATE).edit().putBoolean("mic_ns", checked).apply();
+            MicLoop.setNs(checked);
+            if (MicLoop.isOn()) { MicLoop.stop(); try { Thread.sleep(150); } catch (Exception ignored) { } MicLoop.start(); }
+        });
+        nsl.addView(nsSw);
+        nsl.setOnClickListener(v -> nsSw.toggle());
+        p.addView(nsl, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        MicLoop.setNs(getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("mic_ns", false));
+
+        LinearLayout gt = cardRow("Noise gate");
+        final android.widget.Switch gtSw = goldSwitch(
+                getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("mic_gate", false));
+        gtSw.setOnCheckedChangeListener((b, checked) -> {
+            getSharedPreferences("mirror", MODE_PRIVATE).edit().putBoolean("mic_gate", checked).apply();
+            MicLoop.setGate(checked);
+        });
+        gt.addView(gtSw);
+        gt.setOnClickListener(v -> gtSw.toggle());
+        p.addView(gt, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        final android.widget.SeekBar ths = new android.widget.SeekBar(this);
+        ths.setMax(40);
+        final int th0 = getSharedPreferences("mirror", MODE_PRIVATE).getInt("mic_gate_db", -45);
+        ths.setProgress(th0 + 70);
+        final TextView thv = new TextView(this);
+        thv.setText(th0 + " dB");
+        thv.setTextColor(C_TEXT);
+        thv.setTextSize(11);
+        LinearLayout throwRow = new LinearLayout(this);
+        throwRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView thn = new TextView(this);
+        thn.setText("Gate threshold");
+        thn.setTextColor(C_TEXT);
+        thn.setTextSize(11);
+        throwRow.addView(thn, new LinearLayout.LayoutParams(140, LinearLayout.LayoutParams.WRAP_CONTENT));
+        throwRow.addView(ths, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        throwRow.addView(thv, new LinearLayout.LayoutParams(80, LinearLayout.LayoutParams.WRAP_CONTENT));
+        ths.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(android.widget.SeekBar s, int prog, boolean fromUser) {
+                int db = prog - 70;
+                getSharedPreferences("mirror", MODE_PRIVATE).edit().putInt("mic_gate_db", db).apply();
+                thv.setText(db + " dB");
+                MicLoop.setGateThrDb(db);
+            }
+            public void onStartTrackingTouch(android.widget.SeekBar s) { }
+            public void onStopTrackingTouch(android.widget.SeekBar s) { }
+        });
+        p.addView(throwRow);
+        MicLoop.setGateThrDb(th0);
+        MicLoop.setGate(getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("mic_gate", false));
+
+        LinearLayout af = cardRow("Auto feedback notch");
+        final android.widget.Switch afSw = goldSwitch(
+                getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("mic_afc", true));
+        afSw.setOnCheckedChangeListener((b, checked) -> {
+            getSharedPreferences("mirror", MODE_PRIVATE).edit().putBoolean("mic_afc", checked).apply();
+            MicLoop.setAfc(checked);
+        });
+        af.addView(afSw);
+        af.setOnClickListener(v -> afSw.toggle());
+        p.addView(af, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        MicLoop.setAfc(getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("mic_afc", true));
+
+        header(p, "Mic speaker (BYD bus)");
+        final java.util.List<android.media.AudioDeviceInfo> outs = new java.util.ArrayList<>();
+        android.media.AudioManager spkAm = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+        for (android.media.AudioDeviceInfo d : spkAm.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
+            if (d.getType() == 21) outs.add(d);
+        }
+        final android.widget.SeekBar spkSb = new android.widget.SeekBar(this);
+        spkSb.setMax(outs.size());
+        int spkCur = Math.min(getSharedPreferences("mirror", MODE_PRIVATE).getInt("mic_spk", 0), outs.size());
+        spkSb.setProgress(spkCur);
+        final TextView spkV = new TextView(this);
+        spkV.setTextColor(C_TEXT);
+        spkV.setTextSize(11);
+        spkV.setText(spkCur == 0 ? "All" : ("id " + outs.get(spkCur - 1).getId()));
+        LinearLayout spkRow = new LinearLayout(this);
+        spkRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView spkN = new TextView(this);
+        spkN.setText("Output");
+        spkN.setTextColor(C_TEXT);
+        spkN.setTextSize(11);
+        spkRow.addView(spkN, new LinearLayout.LayoutParams(140, LinearLayout.LayoutParams.WRAP_CONTENT));
+        spkRow.addView(spkSb, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        spkRow.addView(spkV, new LinearLayout.LayoutParams(80, LinearLayout.LayoutParams.WRAP_CONTENT));
+        spkSb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(android.widget.SeekBar s, int prog, boolean fromUser) {
+                if (!fromUser) return;
+                getSharedPreferences("mirror", MODE_PRIVATE).edit().putInt("mic_spk", prog).apply();
+                if (prog == 0) {
+                    MicLoop.setDevice(null);
+                    spkV.setText("All");
+                } else {
+                    MicLoop.setDevice(outs.get(prog - 1));
+                    spkV.setText("id " + outs.get(prog - 1).getId());
+                }
+                if (MicLoop.isOn()) {
+                    MicLoop.stop();
+                    try { Thread.sleep(150); } catch (Exception ignored) { }
+                    MicLoop.start();
+                }
+            }
+            public void onStartTrackingTouch(android.widget.SeekBar s) { }
+            public void onStopTrackingTouch(android.widget.SeekBar s) { }
+        });
+        p.addView(spkRow);
+        if (spkCur > 0) MicLoop.setDevice(outs.get(spkCur - 1));
+
+        applyMicEq();
+        header(p, "Mic EQ — 5 band (dB)");
+        final int[] freqs = {80, 250, 1000, 4000, 10000};
+        final String[] fnames = {"Bass 80", "Low 250", "Mid 1k", "High 4k", "Treble 10k"};
+        for (int i = 0; i < 5; i++) {
+            final int idx = i;
+            LinearLayout br = new LinearLayout(this);
+            br.setOrientation(LinearLayout.HORIZONTAL);
+            TextView nm = new TextView(this);
+            nm.setText(fnames[i]);
+            nm.setTextColor(C_TEXT);
+            nm.setTextSize(11);
+            br.addView(nm, new LinearLayout.LayoutParams(140, LinearLayout.LayoutParams.WRAP_CONTENT));
+            final android.widget.SeekBar sb = new android.widget.SeekBar(this);
+            sb.setMax(24);
+            sb.setProgress(getSharedPreferences("mirror", MODE_PRIVATE).getInt("mic_eq" + i, 12));
+            final TextView val = new TextView(this);
+            val.setText((sb.getProgress() - 12 > 0 ? "+" : "") + (sb.getProgress() - 12) + " dB");
+            val.setTextColor(C_TEXT);
+            val.setTextSize(11);
+            br.addView(sb, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            br.addView(val, new LinearLayout.LayoutParams(80, LinearLayout.LayoutParams.WRAP_CONTENT));
+            sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                public void onProgressChanged(android.widget.SeekBar s, int prog, boolean fromUser) {
+                    getSharedPreferences("mirror", MODE_PRIVATE).edit().putInt("mic_eq" + idx, prog).apply();
+                    val.setText((prog - 12 > 0 ? "+" : "") + (prog - 12) + " dB");
+                    applyMicEq();
+                }
+                public void onStartTrackingTouch(android.widget.SeekBar s) { }
+                public void onStopTrackingTouch(android.widget.SeekBar s) { }
+            });
+            p.addView(br);
+        }
+        header(p, "Mic gain");
+        final android.widget.SeekBar gsb = new android.widget.SeekBar(this);
+        gsb.setMax(300);
+        gsb.setProgress(getSharedPreferences("mirror", MODE_PRIVATE).getInt("mic_gain", 100));
+        final TextView gval = new TextView(this);
+        gval.setText(getSharedPreferences("mirror", MODE_PRIVATE).getInt("mic_gain", 100) + "%");
+        gval.setTextColor(C_TEXT);
+        gval.setTextSize(11);
+        LinearLayout grow = new LinearLayout(this);
+        grow.setOrientation(LinearLayout.HORIZONTAL);
+        grow.addView(gsb, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        grow.addView(gval, new LinearLayout.LayoutParams(80, LinearLayout.LayoutParams.WRAP_CONTENT));
+        gsb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(android.widget.SeekBar s, int prog, boolean fromUser) {
+                getSharedPreferences("mirror", MODE_PRIVATE).edit().putInt("mic_gain", prog).apply();
+                gval.setText(prog + "%");
+                applyMicEq();
+            }
+            public void onStartTrackingTouch(android.widget.SeekBar s) { }
+            public void onStopTrackingTouch(android.widget.SeekBar s) { }
+        });
+        p.addView(grow);
+        header(p, "Mic echo");
+        final android.widget.SeekBar esb = new android.widget.SeekBar(this);
+        esb.setMax(100);
+        esb.setProgress(getSharedPreferences("mirror", MODE_PRIVATE).getInt("mic_echo", 0));
+        final TextView eval = new TextView(this);
+        eval.setText(getSharedPreferences("mirror", MODE_PRIVATE).getInt("mic_echo", 0) + "%");
+        eval.setTextColor(C_TEXT);
+        eval.setTextSize(11);
+        LinearLayout erow = new LinearLayout(this);
+        erow.setOrientation(LinearLayout.HORIZONTAL);
+        erow.addView(esb, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        erow.addView(eval, new LinearLayout.LayoutParams(80, LinearLayout.LayoutParams.WRAP_CONTENT));
+        esb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(android.widget.SeekBar s, int prog, boolean fromUser) {
+                getSharedPreferences("mirror", MODE_PRIVATE).edit().putInt("mic_echo", prog).apply();
+                eval.setText(prog + "%");
+                applyMicEq();
+            }
+            public void onStartTrackingTouch(android.widget.SeekBar s) { }
+            public void onStopTrackingTouch(android.widget.SeekBar s) { }
+        });
+        p.addView(erow);
+        micLvl = new TextView(this);
+        micLvl.setText("Mic level --");
+        micLvl.setTextColor(C_TEXT);
+        micLvl.setTextSize(11);
+        p.addView(micLvl);
 
         p.addView(button("MIC FIX", () -> {
             out.setText("Mic fixing...");
@@ -418,9 +649,79 @@ public class MainActivity extends Activity {
         return pageWrap(p);
     }
 
+    private android.graphics.Bitmap qr(String s) {
+        try {
+            java.util.Map<com.google.zxing.EncodeHintType, Object> hints = new java.util.HashMap<>();
+            hints.put(com.google.zxing.EncodeHintType.MARGIN, 1);
+            com.google.zxing.common.BitMatrix m = new com.google.zxing.qrcode.QRCodeWriter()
+                    .encode(s, com.google.zxing.BarcodeFormat.QR_CODE, 460, 460, hints);
+            int w = m.getWidth(), h = m.getHeight();
+            int[] px = new int[w * h];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+                px[y * w + x] = m.get(x, y) ? 0xFF000000 : 0xFFFFFFFF;
+            return android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private ScrollView pageLink() {
+        LinearLayout p = pageCol();
+        bigTitle(p, "Link");
+        header(p, "CarRemote pairing");
+        tunnelCode = new TextView(this);
+        tunnelCode.setTextColor(C_ACCENT);
+        tunnelCode.setTextSize(16);
+        tunnelCode.setText("Pairing code: " + Tunnel.topic(this));
+        p.addView(tunnelCode);
+        tunnelImg = new android.widget.ImageView(this);
+        android.graphics.Bitmap q = qr("bydctl://pair?code=" + Tunnel.topic(this));
+        if (q != null) tunnelImg.setImageBitmap(q);
+        tunnelImg.setAdjustViewBounds(true);
+        p.addView(tunnelImg, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 380));
+        p.addView(button("New pairing code", () -> {
+            Tunnel.newCode(MainActivity.this);
+            tunnelCode.setText("Pairing code: " + Tunnel.topic(MainActivity.this));
+            android.graphics.Bitmap q2 = qr("bydctl://pair?code=" + Tunnel.topic(MainActivity.this));
+            if (q2 != null) tunnelImg.setImageBitmap(q2);
+        }));
+
+        header(p, "Cloudflare quick tunnel (no account)");
+        LinearLayout c = cardRow("Tunnel");
+        final android.widget.Switch sw = goldSwitch(
+                getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("link_cf", false));
+        sw.setOnCheckedChangeListener((b, checked) -> {
+            getSharedPreferences("mirror", MODE_PRIVATE).edit().putBoolean("link_cf", checked).apply();
+            if (checked) Tunnel.start(MainActivity.this); else Tunnel.stop();
+        });
+        c.addView(sw);
+        c.setOnClickListener(v -> sw.toggle());
+        p.addView(c, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        tunnelUrl = new TextView(this);
+        tunnelUrl.setTextColor(C_TEXT);
+        tunnelUrl.setTextSize(11);
+        tunnelUrl.setText("tunnel off");
+        p.addView(tunnelUrl);
+        return pageWrap(p);
+    }
+
     private ScrollView pageTheme() {
         LinearLayout p = pageCol();
         bigTitle(p, "Theme");
+        header(p, "Background photo");
+        p.addView(row(
+            button("Pick photo", () -> {
+                android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                i.setType("image/*");
+                startActivityForResult(i, 77);
+            }),
+            button("Reset", () -> {
+                new java.io.File(getFilesDir(), "bg_photo.jpg").delete();
+                getSharedPreferences("mirror", MODE_PRIVATE).edit().putBoolean("bg_custom", false).apply();
+                recreate();
+            })));
         header(p, "Accent colour");
         String[] names = {"Gold", "Teal", "Blue", "Green", "Red", "Purple", "Pink"};
         int[] vals = {0xFFC9A05C, 0xFF12B8C6, 0xFF4A90E2, 0xFF3FA96A, 0xFFD05050, 0xFF8E6FD8, 0xFFD06FA8};
@@ -483,6 +784,15 @@ public class MainActivity extends Activity {
         getSharedPreferences("mirror", MODE_PRIVATE).edit().putInt("th_tab_alpha", a).apply();
         applyThemePrefs();
         recreate();
+    }
+
+    private void applyMicEq() {
+        android.content.SharedPreferences sp = getSharedPreferences("mirror", MODE_PRIVATE);
+        MicLoop.setBands(sp.getInt("mic_eq0", 12) - 12, sp.getInt("mic_eq1", 12) - 12,
+                sp.getInt("mic_eq2", 12) - 12, sp.getInt("mic_eq3", 12) - 12,
+                sp.getInt("mic_eq4", 12) - 12);
+        MicLoop.setGain(sp.getInt("mic_gain", 100) / 100f);
+        MicLoop.setEcho(sp.getInt("mic_echo", 0) / 100f, 0.35f);
     }
 
     private void setPanelAlpha(int a) {
@@ -832,6 +1142,26 @@ public class MainActivity extends Activity {
             int dip = sv.indexOf('.');
             if (dip > 0) sv = sv.substring(0, dip);
             chipSoc.setText("SoC " + sv + "%" + (rv != null ? " · " + rv + " km" : ""));
+            if (remoteEta != null) {
+                int lmt = getSharedPreferences("mirror", MODE_PRIVATE).getBoolean("cg_on", true)
+                        ? getSharedPreferences("mirror", MODE_PRIVATE).getInt("cg_thr", 60) : 100;
+                double pw2 = MirrorApi.chargingPower(MainActivity.this);
+                if (pw2 > 100) pw2 /= 100.0;
+                int gun2 = MirrorApi.chargingGun(MainActivity.this);
+                int socV = -1;
+                try { socV = Integer.parseInt(sv); } catch (Exception ignored) { }
+                if ((gun2 == 1 || pw2 > 0.2) && pw2 > 0.2 && socV >= 0) {
+                    if (socV >= lmt) remoteEta.setText("At limit " + lmt + "% · " + String.format(java.util.Locale.US, "%.2f", pw2) + " kW");
+                    else {
+                        double hrs = (lmt - socV) * 82.56 / 100.0 / pw2;
+                        remoteEta.setText("To " + lmt + "% · " + String.format(java.util.Locale.US, "%.2f", pw2) + " kW · about "
+                                + String.format(java.util.Locale.US, "%dh %02dm", (int) hrs, Math.round((hrs % 1) * 60)));
+                    }
+                } else {
+                    remoteEta.setText("Charging ETA -- (not charging · limit " + lmt + "%)");
+                }
+                if (chipEta != null) chipEta.setText(remoteEta.getText());
+            }
             chipSpeed.setText("Speed " + Math.max(0, Math.round(MirrorApi.speedKmh())) + " km/h");
             int hv = MirrorApi.hvLocal();
             if (hv <= 0) hv = MirrorApi.hvFromOta(MainActivity.this);
@@ -841,9 +1171,14 @@ public class MainActivity extends Activity {
             int thr = getSharedPreferences("mirror", MODE_PRIVATE).getInt("cg_thr", 60);
             chipChg.setText("Charge limit " + (cgOn ? thr + "%" : "100%"));
             double pw = MirrorApi.chargingPower(MainActivity.this);
+            if (pw > 100) pw /= 100.0;
             int gun = MirrorApi.chargingGun(MainActivity.this);
+            if (tunnelUrl != null) tunnelUrl.setText(Tunnel.running
+                    ? (Tunnel.url.isEmpty() ? "starting… " + Tunnel.log : Tunnel.url + "\n" + Tunnel.log)
+                    : "tunnel off");
+            if (micLvl != null) micLvl.setText(MicLoop.isOn() ? "Mic level " + MicLoop.level() + " dBFS · NS " + MicLoop.nsState() : "Mic loop off");
             chipPow.setText("Power " + (pw >= 0 && gun == 1
-                    ? String.format(java.util.Locale.US, "%.2f kW", pw / 100.0) : "0.00 kW"));
+                    ? String.format(java.util.Locale.US, "%.2f kW", pw) : "0.00 kW"));
             if (pw >= 0 && Math.abs(pw - lastPowLog) > 20) { lastPowLog = pw; MirrorApi.file(MainActivity.this, "POWER raw=" + pw + " -> " + (pw / 100.0) + " kW"); }
         }
         if ((tickN++ % 6) == 0) {
@@ -1285,4 +1620,24 @@ public class MainActivity extends Activity {
         b.setOnClickListener(v -> action.run());
         return b;
     }
+    @Override
+    protected void onActivityResult(int req, int res, android.content.Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == 77 && res == RESULT_OK && data != null && data.getData() != null) {
+            try {
+                java.io.InputStream in = getContentResolver().openInputStream(data.getData());
+                java.io.FileOutputStream fo = new java.io.FileOutputStream(new java.io.File(getFilesDir(), "bg_photo.jpg"));
+                byte[] b = new byte[1 << 16];
+                int n;
+                while ((n = in.read(b)) > 0) fo.write(b, 0, n);
+                fo.close();
+                in.close();
+                getSharedPreferences("mirror", MODE_PRIVATE).edit().putBoolean("bg_custom", true).apply();
+                recreate();
+            } catch (Throwable t) {
+                out.setText("bg err " + t);
+            }
+        }
+    }
+
 }
