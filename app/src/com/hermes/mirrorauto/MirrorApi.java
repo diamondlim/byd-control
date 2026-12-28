@@ -1372,6 +1372,17 @@ public final class MirrorApi {
     }
 
     /** Charge schedule (EV plan). args = "y,m,d,h,min|y,m,d,h,min|state" ; state<0 = read only. */
+    public static String chargeMode(Context ctx, int mode) {
+        try {
+            Object dev = Class.forName("android.hardware.bydauto.charging.BYDAutoChargingDevice")
+                    .getMethod("getInstance", Context.class).invoke(null, ctx.getApplicationContext());
+            Object r = dev.getClass().getMethod("setChargingMode", int.class).invoke(dev, mode);
+            return "setChargingMode(" + mode + ")=" + r;
+        } catch (Throwable t) {
+            return "chargeMode ERR " + root(t);
+        }
+    }
+
     public static String plan(Context ctx, String args) {
         StringBuilder sb = new StringBuilder("PLAN");
         try {

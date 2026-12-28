@@ -100,7 +100,12 @@ public class HttpApi {
         boolean stop = path.equals("/stop");
         String args = scheduleArgs(stop ? 1 : 0);
         out.put("args", args);
-        out.put("result", MirrorApi.plan(ctx, args));
+        if (stop) {
+            out.put("result", MirrorApi.plan(ctx, args));
+        } else {
+            out.put("mode", MirrorApi.chargeMode(ctx, 1));
+            out.put("result", MirrorApi.plan(ctx, args));
+        }
       } else if (path.equals("/guard")) {
         SharedPreferences sp = ctx.getSharedPreferences("mirror", Context.MODE_PRIVATE);
         android.content.SharedPreferences.Editor ed = sp.edit();
